@@ -109,6 +109,29 @@ Rerunning with the same parameters skips successful models and reuses completed
 direction results for unfinished models. Use `--overwrite` to recompute results.
 Workers reject an old plan if model files have changed since planning.
 
+Filesystem aliases such as `/scratch/...` and `/pfs/lustrep4/scratch/...` are
+resolved before computing evaluation identities. Matching legacy profiles are
+also detected by checking model/tokenizer signatures, evaluation settings,
+dataset language lists, and the language-policy source hash. If several matching
+profiles exist, the planner reuses the one with the most saved progress.
+The selected output directory and saved direction count are printed before submission.
+
+To resume an interrupted Stage6 evaluation, submit the same parameters **without
+`--overwrite`**:
+
+```bash
+bash evaluation/ft/submit.sh \
+  --model-glob 'FT-FineOPUS-Filtered-Stage6-sample5k' \
+  --partition dev-g --job-time 02:00:00
+```
+
+The model still needs to be loaded at startup. Once loaded, the log prints
+`Skipping matching completed result` for saved directions. Resume operates at
+the direction level: an unfinished direction is generated again, while saved
+directions are retained. COMET runs after generation finishes and reuses matching
+COMET results if it was interrupted during scoring. For a longer run, use
+`--partition small-g --job-time 3-00:00:00`.
+
 The last successful model job generates `all_results.tsv` and `all_results.json`
 within its own process; **no additional aggregation job is submitted**.
 Aggregation waits for all model tasks in the current submission to complete

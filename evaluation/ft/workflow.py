@@ -16,7 +16,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-HERE = Path(__file__).absolute().parent
+HERE = Path(__file__).resolve().parent
 EVALUATION = HERE.parent
 sys.path.insert(0, str(EVALUATION))
 import mt_eval
@@ -121,6 +121,60 @@ def write_coverage(root: Path, details: list[dict], summary: dict, source: str) 
         writer.writerows(details)
 
 
+def task_fingerprint(task: dict, source_hash: str) -> str:
+    """Compare evaluation identities independently of filesystem aliases."""
+    settings = {k: v for k, v in task['settings'].items() if k != 'output_dir'}
+    for key in ('model', 'data_root'):
+        settings[key] = str(Path(settings[key]).resolve())
+    return hashlib.sha256(json.dumps(
+        [settings, task['dataset_languages'], source_hash, task['model_signature']],
+        sort_keys=True).encode()).hexdigest()
+
+
+def saved_progress(output: Path) -> int:
+    summary = output / 'summary.json'
+    if not summary.is_file():
+        return 0
+    try:
+        rows = json.loads(summary.read_text(encoding='utf-8'))
+        return len({(r['dataset'], r['source'], r['target']) for r in rows
+                    if r.get('status') in ('complete', 'smoke')})
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def compatible_results_root(base: Path, proposed: Path, tasks: list[dict], source_hash: str) -> Path:
+    """Reuse matching legacy profiles, preferring the one with most progress.
+
+    Earlier profiles hashed literal /scratch and /pfs paths differently. Verify
+    model signatures, settings, language plans and source policy before reusing
+    any profile; a directory name alone is not a trustworthy resume identity.
+    """
+    expected = {t['settings']['model_name']: task_fingerprint(t, source_hash) for t in tasks}
+    candidates = []
+    for path in sorted(base.glob('*/task_manifests/*/tasks.json'), reverse=True):
+        candidate = path.parents[2].resolve()
+        try:
+            previous = json.loads(path.read_text(encoding='utf-8'))
+            if previous.get('source_sha256') != source_hash:
+                continue
+            outputs = [Path(p) for p in previous['all_outputs']]
+            if len(outputs) != len(expected) or {p.parent.name for p in outputs} != set(expected):
+                continue
+            if any(p.resolve() != candidate / p.parent.name / 'final' for p in outputs):
+                continue
+            identities = {t['settings']['model_name']: task_fingerprint(t, source_hash)
+                          for t in previous['tasks']}
+            if identities != expected:
+                continue
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        progress = sum(saved_progress(p) for p in outputs)
+        successes = sum((p / '_SUCCESS').is_file() for p in outputs)
+        candidates.append((successes, progress, candidate == proposed, str(candidate), candidate))
+    return max(candidates)[-1] if candidates else proposed
+
+
 def plan(args: argparse.Namespace) -> int:
     names = mt_eval.split_csv(args.datasets)
     mt_eval.selected_specs(names)
@@ -144,20 +198,6 @@ def plan(args: argparse.Namespace) -> int:
               and any(fnmatch.fnmatchcase(p.name, pattern) for pattern in patterns)]
     if not models:
         raise ValueError(f'No HF models match {patterns} in {args.models_root}')
-    signatures = {str(model.absolute()): validate_model(model) for model in models}
-    profile = {k: v for k, v in vars(args).items() if k not in (
-        'command', 'manifest_pointer', 'results_root', 'force', 'overwrite')}
-    profile['layout'] = 'one_job_per_model_v2'
-    profile_id = hashlib.sha256(json.dumps(
-        [profile, source_hash, signatures], sort_keys=True, default=str).encode()).hexdigest()[:16]
-    # Settings changes and replaced checkpoints get separate aggregate roots.
-    output_root = output_root / profile_id
-    root = output_root / 'task_manifests' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    root.mkdir(parents=True, exist_ok=False)
-    write_coverage(root, details, summary, policy['source_url'])
-    tasks = []
-    all_outputs = []
-    complete = 0
     dataset_languages = {
         name: sorted({c for row in details if row['dataset'] == name
                       and (selected is None or row['language'] in selected)
@@ -166,8 +206,9 @@ def plan(args: argparse.Namespace) -> int:
     }
     if not any(dataset_languages.values()):
         raise ValueError('No selected FT language is covered by the requested datasets')
+    planned = []
     for model in models:
-        signature = signatures[str(model.absolute())]
+        signature = validate_model(model)
         settings = {
             'model': str(model.absolute()), 'model_name': model.name, 'checkpoint_name': 'final',
             'data_root': str(args.data_root.absolute()), 'datasets': ','.join(names),
@@ -177,8 +218,27 @@ def plan(args: argparse.Namespace) -> int:
             'enforce_eager': args.enforce_eager, 'max_model_len': args.max_model_len,
             'max_new_tokens': args.max_new_tokens,
         }
-        fingerprint = hashlib.sha256(json.dumps(
-            [settings, dataset_languages, source_hash, signature], sort_keys=True).encode()).hexdigest()
+        task = {'settings': settings, 'model_signature': signature,
+                'dataset_languages': dataset_languages, 'overwrite': args.overwrite}
+        task['fingerprint'] = task_fingerprint(task, source_hash)
+        planned.append(task)
+    profile_id = hashlib.sha256(json.dumps(
+        {t['settings']['model_name']: t['fingerprint'] for t in planned}, sort_keys=True).encode()).hexdigest()[:16]
+    base = output_root.resolve()
+    proposed = base / profile_id
+    output_root = compatible_results_root(base, proposed, planned, source_hash)
+    if output_root != proposed:
+        print(f'Reusing compatible results directory: {output_root}')
+    check_output_root(output_root, args.models_root)
+    root = output_root / 'task_manifests' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    root.mkdir(parents=True, exist_ok=False)
+    write_coverage(root, details, summary, policy['source_url'])
+    tasks = []
+    all_outputs = []
+    complete = 0
+    for task in planned:
+        settings = task['settings']
+        model = Path(settings['model'])
         output = output_root / model.name / 'final'
         all_outputs.append(str(output.absolute()))
         marker = '_SUCCESS' if args.limit is None else f'_SMOKE_SUCCESS_limit_{args.limit}'
@@ -186,13 +246,14 @@ def plan(args: argparse.Namespace) -> int:
             complete += 1
             continue
         settings['output_dir'] = str(output.absolute())
-        tasks.append({'task_id': len(tasks), 'settings': settings, 'fingerprint': fingerprint,
-                      'model_signature': signature, 'overwrite': args.overwrite,
-                      'dataset_languages': dataset_languages})
+        task['task_id'] = len(tasks)
+        tasks.append(task)
+        print(f'{model.name}: {saved_progress(output)} saved directions; overwrite={args.overwrite}')
     manifest = root / 'tasks.json'
     write_json(manifest, {'tasks': tasks, 'source': policy['source_url'], 'source_sha256': source_hash,
                          'coverage': summary, 'results_root': str(output_root.absolute()),
-                         'all_outputs': all_outputs, 'completion_root': str(root / 'completed')})
+                         'all_outputs': all_outputs, 'completion_root': str(root / 'completed'),
+                         'profile_identity': profile_id, 'identity_version': 3})
     args.manifest_pointer.parent.mkdir(parents=True, exist_ok=True)
     args.manifest_pointer.write_text(str(manifest.absolute()) + '\n')
     print('Dataset                  covered/targets  exact  mapped  benchmark  directions/model')
@@ -266,6 +327,7 @@ def run(args: argparse.Namespace) -> int:
     output.mkdir(parents=True, exist_ok=True)
     write_json(output / 'task.json', task)
     print(f'Task {task_id}: {settings["model_name"]} / {settings["datasets"]} / {settings["languages"]}', flush=True)
+    print(f'Output directory: {output}; saved directions: {saved_progress(output)}; overwrite={task["overwrite"]}', flush=True)
     subprocess.run(eval_command(settings, dataset_languages=task['dataset_languages'], overwrite=task['overwrite']), check=True)
     completion = Path(manifest['completion_root'])
     completion.mkdir(parents=True, exist_ok=True)

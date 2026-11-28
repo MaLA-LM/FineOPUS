@@ -21,6 +21,7 @@ module use /appl/local/csc/modulefiles/
 module load pytorch/2.7
 source "$SCRIPT_DIR/../eval_env/bin/activate"
 export PYTHONNOUSERSITE=1
+export PYTHONUNBUFFERED=1
 export TOKENIZERS_PARALLELISM=false
 export HF_HOME=/scratch/project_462001427/cache/huggingface
 export HF_HUB_OFFLINE=1

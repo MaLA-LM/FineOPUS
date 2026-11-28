@@ -1,6 +1,7 @@
 """Checks for FT coverage semantics, output isolation and resume identity."""
 import argparse
 import contextlib
+import copy
 import io
 import json
 from pathlib import Path
@@ -58,7 +59,7 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             w.validate_model(self.root)
 
-    def test_resume_and_config_changes(self):
+    def plan_args(self):
         data = self.root / 'data' / 'FLORES-200'
         for code in ('eng_Latn', 'deu_Latn'):
             (data / code).mkdir(parents=True)
@@ -67,17 +68,22 @@ class WorkflowTests(unittest.TestCase):
         model.mkdir(parents=True)
         for name in ('config.json', 'tokenizer_config.json', 'tokenizer.json', 'model.safetensors'):
             (model / name).write_text('{}')
-        args = argparse.Namespace(
+        return argparse.Namespace(
             command='plan', models_root=model.parent, data_root=data.parent, results_root=self.root / 'results',
             language_report=w.HERE / 'wikiann_langs_script_report.csv', language_policy=w.HERE / 'language_policy.json',
             datasets='FLORES-200', languages='deu_Latn', model_glob=[], few_shot=3, limit=None,
             comet_model='Unbabel/wmt22-comet-da', comet_batch_size=8,
             no_comet=False, enforce_eager=False, max_model_len=4096, max_new_tokens=256,
             force=False, overwrite=False, manifest_pointer=self.root / 'pointer')
+    def make_plan(self, args):
+        with contextlib.redirect_stdout(io.StringIO()):
+            w.plan(args)
+        return json.loads(Path(args.manifest_pointer.read_text().strip()).read_text())
+
+    def test_resume_and_config_changes(self):
+        args = self.plan_args()
         def plan():
-            with contextlib.redirect_stdout(io.StringIO()):
-                w.plan(args)
-            return json.loads(Path(args.manifest_pointer.read_text().strip()).read_text())
+            return self.make_plan(args)
         first = plan()
         output = Path(first['tasks'][0]['settings']['output_dir'])
         output.mkdir(parents=True)
@@ -90,6 +96,49 @@ class WorkflowTests(unittest.TestCase):
         args.limit = 3
         smoke = plan()
         self.assertNotEqual(changed['results_root'], smoke['results_root'])
+
+    def test_symlink_aliases_keep_the_same_profile_and_output(self):
+        args = self.plan_args()
+        first = self.make_plan(args)
+        alias = self.root / 'alias'
+        alias.symlink_to(self.root, target_is_directory=True)
+        args.models_root = alias / 'models'
+        args.data_root = alias / 'data'
+        args.results_root = alias / 'results'
+        second = self.make_plan(args)
+        self.assertEqual(first['profile_identity'], second['profile_identity'])
+        self.assertEqual(first['results_root'], second['results_root'])
+        self.assertEqual(first['tasks'][0]['fingerprint'], second['tasks'][0]['fingerprint'])
+        self.assertEqual(first['tasks'][0]['settings']['output_dir'], second['tasks'][0]['settings']['output_dir'])
+
+    def test_matching_legacy_profile_with_most_progress_is_reused(self):
+        args = self.plan_args()
+        first = self.make_plan(args)
+        alias = self.root / 'alias'
+        alias.symlink_to(self.root, target_is_directory=True)
+        for name, count in [('legacy_partial', 1), ('legacy_further', 3)]:
+            old = copy.deepcopy(first)
+            output = alias / 'results' / name / 'FT-test' / 'final'
+            task = old['tasks'][0]
+            task['settings'].update(model=str(alias / 'models' / 'FT-test'),
+                                    data_root=str(alias / 'data'), output_dir=str(output))
+            task['fingerprint'] = 'old literal-path hash'
+            old['all_outputs'] = [str(output)]
+            manifest = args.results_root / name / 'task_manifests' / 'old' / 'tasks.json'
+            w.write_json(manifest, old)
+            w.write_json(output / 'summary.json', [
+                {'dataset': 'FLORES-200', 'source': 'eng_Latn', 'target': f'language_{i}', 'status': 'complete'}
+                for i in range(count)])
+        resumed = self.make_plan(args)
+        expected = args.results_root / 'legacy_further'
+        self.assertEqual(Path(resumed['results_root']), expected)
+        self.assertEqual(w.saved_progress(Path(resumed['tasks'][0]['settings']['output_dir'])), 3)
+        self.assertFalse(resumed['tasks'][0]['overwrite'])
+        # Even a profile with more saved work must be rejected for new weights.
+        (args.models_root / 'FT-test' / 'model.safetensors').write_text('replacement weights')
+        updated = self.make_plan(args)
+        self.assertNotEqual(updated['results_root'], resumed['results_root'])
+        self.assertEqual(w.saved_progress(Path(updated['tasks'][0]['settings']['output_dir'])), 0)
 
     def test_worker_forwards_existing_three_shot_evaluator_flags(self):
         command = w.eval_command({'few_shot': 3, 'limit': None, 'no_comet': False, 'enforce_eager': True})
