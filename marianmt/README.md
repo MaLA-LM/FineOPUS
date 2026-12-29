@@ -2,6 +2,22 @@
 
 These scripts train one bilingual Marian Transformer from scratch per English-to-target direction and corpus. Each of the 77 runs uses a fixed sample of 1,000,000 sentence pairs, a shared initialization (seed 1111), and a global batch of 2,560 pairs. Checkpoint selection uses target-token cross-entropy on FLORES-200 dev every 1,000 updates with a patience of ten checks.
 
+## Download the trained models
+
+All 77 checkpoints (seven corpora by eleven target languages) are available at [MaLA-LM/FineOPUS-MarianMT](https://huggingface.co/MaLA-LM/FineOPUS-MarianMT). Each one is in a `<corpus>/eng-<target>` subfolder, where the corpus is `stage1`, `stage2`, `stage3`, `stage4`, `stage6`, `mala`, or `nllb`. The model card lists the target languages and shows how to load a checkpoint directly with Transformers.
+
+Download one model, or remove `allow_patterns` to download all 77:
+
+```python
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    "MaLA-LM/FineOPUS-MarianMT",
+    allow_patterns="stage6/eng-spa_Latn/*",
+    local_dir="models/FineOPUS-MarianMT",
+)
+```
+
 ## Inputs and environment
 
 Run the commands from `marianmt/` with Python 3.12 and a CUDA-enabled PyTorch installation. The experiments used PyTorch 2.10, Transformers 4.57.6 and BF16-capable GPUs with NCCL.
