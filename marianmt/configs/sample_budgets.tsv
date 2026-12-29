@@ -1,0 +1,12 @@
+language	train_pairs
+spa_Latn	1000000
+fra_Latn	1000000
+deu_Latn	1000000
+zho_Hans	1000000
+ara_Arab	1000000
+ita_Latn	1000000
+rus_Cyrl	1000000
+por_Latn	1000000
+ell_Grek	1000000
+ron_Latn	1000000
+bul_Cyrl	1000000
