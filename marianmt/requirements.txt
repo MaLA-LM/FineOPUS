@@ -1,0 +1,7 @@
+transformers==4.57.6
+sentencepiece==0.2.2
+pyarrow>=20.0.0,<24.0.0
+safetensors>=0.4.5
+numpy>=1.26
+sacrebleu==2.6.0
+sacremoses==0.1.1
