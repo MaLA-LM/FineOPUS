@@ -1,0 +1,17 @@
+# Dataset and model revisions used for the 50,000-pair, 20-language runs
+# (taken from stats.json written by sample_full.py)
+
+# 17 languages (all except Kinyarwanda, Somali, Chichewa)
+MaLA-LM/FineOPUS-Filtered-Stage6        5fdd83fa5ebbcf2dc7252092fec2657b0450a265
+MaLA-LM/FineOPUS-Original (NLLB rows)   03d0f799889b2c2d2d667190682f603f468efcc5
+MaLA-LM/mala-bilingual-translation-corpus 813ef9a154fcd010a797300de6a39d7e0b9aaa1f
+
+# Kinyarwanda, Somali, Chichewa (Stage 6 pairs added after the upload gap)
+MaLA-LM/FineOPUS-Filtered-Stage6        fb1e07e3c8be3c8997323dcc1a6bd42fb335673f
+MaLA-LM/FineOPUS-Original (NLLB rows)   03d0f799889b2c2d2d667190682f603f468efcc5
+MaLA-LM/mala-bilingual-translation-corpus 813ef9a154fcd010a797300de6a39d7e0b9aaa1f
+
+# Benchmark and base models
+facebook/flores                         71abf77d8b7beb5cfef59898d6b24d92ab7654fc
+Qwen/Qwen3-4B-Base                      906bfd4b4dc7f14ee4320094d8b41684abff8539
+McGill-NLP/AfriqueQwen-4B               f4a44d5b4997b52350e07304f4985777e5563d1c

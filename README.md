@@ -21,6 +21,7 @@ The pipeline is organized into numbered stages (**00–08**) that lead you from 
 *   [07_human_eval](./07_human_eval) — Static HTML-based interface for broad quality evaluation (languages, fluency, translation correspondence).
 *   [08_joint_filter](./08_joint_filter) — Stage6 joint filtering: combine existing sample metrics, generate multiple token-budget threshold profiles, then stream the selected profile into a new corpus.
 *   [marianmt](./marianmt) — MarianMT training from scratch and evaluation for comparing corpora, with download instructions for the 77 released models.
+*   [african_eval](./african_eval) — LoRA fine-tuning and evaluation on 20 African languages for comparing Stage 6, NLLB and MaLA.
 
 ---
 

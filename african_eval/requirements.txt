@@ -1,0 +1,11 @@
+# Versions used for the experiments (Python 3.12, CUDA 12.8)
+torch==2.9.0
+transformers==4.57.6
+peft==0.22.0
+accelerate==1.16.0
+vllm==0.13.0
+sacrebleu==2.6.0
+unbabel-comet==2.2.7
+huggingface-hub==0.36.2
+pyarrow==19.0.1
+numpy==1.26.4
