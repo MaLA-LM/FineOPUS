@@ -20,6 +20,7 @@ The pipeline is organized into numbered stages (**00–08**) that lead you from 
 *   [06_frontier_llm_as_judge](./06_frontier_llm_as_judge) — High-quality evaluation using Azure-hosted DeepSeek-V4-Flash with token bucket rate limiters.
 *   [07_human_eval](./07_human_eval) — Static HTML-based interface for broad quality evaluation (languages, fluency, translation correspondence).
 *   [08_joint_filter](./08_joint_filter) — Stage6 joint filtering: combine existing sample metrics, generate multiple token-budget threshold profiles, then stream the selected profile into a new corpus.
+*   [marianmt](./marianmt) — MarianMT training from scratch and evaluation for comparing corpora, with download instructions for the 77 released models.
 
 ---
 
