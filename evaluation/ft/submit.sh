@@ -85,7 +85,14 @@ if [[ "$DRY_RUN" == 1 ]]; then
     exit 0
 fi
 if [[ "$SKIP_PREFLIGHT" == 0 ]]; then
-    bash "$SCRIPT_DIR/worker.sh" --preflight "$manifest"
+    if bash "$SCRIPT_DIR/worker.sh" --preflight "$manifest"; then
+        :
+    else
+        preflight_status=$?
+        echo "Preflight failed (exit $preflight_status); no jobs submitted." >&2
+        echo "For Singularity errors, see $SCRIPT_DIR/README.md (Container runtime errors)." >&2
+        exit "$preflight_status"
+    fi
 fi
 sbatch_args=(--parsable --partition="$PARTITION"
     --time="$JOB_TIME" --account="$ACCOUNT" --chdir="$SCRIPT_DIR"

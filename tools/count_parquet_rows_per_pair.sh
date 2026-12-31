@@ -8,7 +8,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --time=0-00:30:00
 #SBATCH --mem=32G
-#SBATCH --account=project_462001087
+#SBATCH --account=project_462001509
 
 start_time=$(date +%s)
 echo "Job started at: $(date)"

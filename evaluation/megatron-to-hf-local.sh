@@ -77,6 +77,13 @@ python "$CONVERT_SCRIPT" export \
 echo "[convert 4/4] Installing the training tokenizer and patching config.json"
 python "$PATCH_SCRIPT" --hf-path "$OUTPUT_PATH" --tokenizer-path "$TOKENIZER_OUT"
 
+# save_pretrained() leaves placeholder artifacts behind and the upstream patch
+# only updates config.json for non-null IDs. Install the exact training files,
+# clear a placeholder BOS ID, and synchronize generation_config.json as well.
+LOCAL_SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python "$LOCAL_SCRIPT_DIR/../tools/finalize_hf_tokenizer.py" \
+    --hf-path "$OUTPUT_PATH" --tokenizer-path "$TOKENIZER_OUT"
+
 test -s "$OUTPUT_PATH/config.json"
 find "$OUTPUT_PATH" -maxdepth 1 -type f -name '*.safetensors' -print -quit | grep -q .
 echo "Conversion complete: $OUTPUT_PATH"

@@ -28,12 +28,13 @@ from plot_mt_common import (
 
 MODEL_VARIANTS = {
     "0.4B_Pretrain_multilingual_FineOPUS": "FineOPUS",
-    "0.4B_Pretrain_multilingual_FineOPUS-High": "FineOPUS High",
-    "0.4B_Pretrain_multilingual_FineOPUS-xHigh": "FineOPUS xHigh",
+    "0.4B_Pretrain_multilingual_FineOPUS-High": "FineOPUS WS4",
+    "0.4B_Pretrain_multilingual_FineOPUS-xHigh": "FineOPUS WS16",
+    "0.4B_Pretrain_multilingual_FineOPUS-Stage6": "FineOPUS Stage 6",
     "0.4B_Pretrain_multilingual_MaLA_Bi": "MaLA Bi",
     "0.4B_Pretrain_multilingual_NLLB": "NLLB",
 }
-VARIANT_ORDER = ["FineOPUS", "FineOPUS High", "FineOPUS xHigh", "MaLA Bi", "NLLB"]
+VARIANT_ORDER = ["FineOPUS", "FineOPUS WS4", "FineOPUS WS16", "FineOPUS Stage 6", "MaLA Bi", "NLLB"]
 HEATMAP_SPECS = (
     ("bleu", "spBLEU-200", "YlGnBu", ".1f"),
     ("chrf", "chrF++", "YlOrRd", ".1f"),

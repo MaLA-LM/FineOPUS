@@ -251,3 +251,5 @@ cython_debug/
 models/*
 .DS_Store
 /deu_data_check
+/evaluation/ft/classification/*
+/evaluation/classification/*

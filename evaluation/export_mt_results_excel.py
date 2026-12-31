@@ -13,12 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+from openpyxl.chart import BarChart, Reference
+from openpyxl.chart.series import SeriesLabel
 from openpyxl.formatting.rule import ColorScaleRule
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from plot_mt_common import METRIC_COLUMNS, RESULTS_DIR, iteration_from_checkpoint
+from mt_win_loss import TIE_TOLERANCE, win_loss_tables
 
 
 METRICS = list(METRIC_COLUMNS)
@@ -206,6 +209,17 @@ def overview(path: Path, raw: pd.DataFrame) -> pd.DataFrame:
         ("DatasetRanking", "Same ranking method independently per dataset, using equal-weight language means. num_languages records coverage."),
         ("Eng-X", "Final checkpoint English-to-X scores: average available datasets within each language, then average languages equally per variant. Sorted by descending spBLEU; all three metrics display three decimal places."),
         ("X-Eng", "Final checkpoint X-to-English scores: same averaging and display rules as Eng-X. Dataset language aliases are averaged first, as in FinalByDirection."),
+        ("WinHighlights", "All FineOPUS variants versus every retained non-FineOPUS baseline, for overall/Eng-X/X-Eng views and all five rules. Sorted by win rate, then wins, to surface favorable comparisons. Always report the exact variant, baseline, direction, metric/rule and denominator; dataset-specific views remain in separate sheets."),
+        ("WinLossOverall", "One vote per shared language, after averaging shared directions within each dataset and then shared datasets equally. Latest complete checkpoints follow FinalByDirection; no best-checkpoint or best-variant selection per language."),
+        ("WinLossByDirection", "Same paired language count separately for eng_to_x (Eng-X) and x_to_eng (X-Eng). Average only shared datasets within each language."),
+        ("WinLossByDataset / Dir", "WinLossByDataset separates evaluation benchmarks with both directions averaged. WinLossByDatasetDir separates benchmark and direction. The filenames say flores200 because of the BLEU tokenizer; the workbooks also contain BOUQuET and NTREX."),
+        ("Win/loss comparison units", "Baselines are retained training-data variants outside the FineOPUS family (MaLA Bi, NLLB); dataset columns are evaluation benchmarks. Each pair uses the intersection of language/dataset/direction cells, so missing scores are never wins or zeroes. Coverage may differ between pairs."),
+        ("Win/loss rules", f"Higher is better for every metric. Individual metric: Win if FineOPUS minus baseline > {TIE_TOLERANCE:g}, Loss if < -{TIE_TOLERANCE:g}, otherwise Tie. Tolerance only handles numerical equality; it is not a significance threshold. Scores are compared before display rounding."),
+        ("Combined rules", "Majority (2/3): Win if at least two metrics win, Loss if at least two lose; otherwise Tie/mixed. All 3 metrics: Win only if all three win, Loss only if all three lose; every other combination is Tie/mixed. Mixed results do not imply equal scores. No raw metric scales are averaged together."),
+        ("Win/loss denominator", "wins + ties_or_mixed + losses = num_languages; win_rate = wins / num_languages, including ties/mixed in the denominator. net_wins = wins - losses. mean_delta and median_delta use every matched language for an individual metric and are blank for combined rules. Counts are descriptive, not statistical significance tests."),
+        ("WinsAgainstAll", "For each variant/scope/rule, restrict to languages matched against every retained external baseline; wins_vs_all requires a Win against each baseline, wins_vs_any requires at least one. Variants remain separate; no per-language oracle over the FineOPUS family."),
+        ("WinLossDetails", "Auditable paired per-language scores, deltas and outcomes for every scope; num_shared_cells/datasets/directions report actual matched evidence. Scopes overlap: never add counts across scopes, metrics or variants to claim a number of unique languages."),
+        ("WinLossCharts", "Stacked language counts for spBLEU and Majority (2/3), all datasets and both directions, showing every FineOPUS variant/baseline pair. Green = wins, gray = ties/mixed, red = losses."),
         ("Aggregation order", "Dataset aliases -> directions -> available datasets -> languages; no weighting by sentence count. Bilingual Arabic BOUQuET varieties are averaged within each direction first."),
         ("Coverage caution", "Missing datasets, directions or languages are not assigned zero. Rankings use observed coverage, not an enforced common-language subset; compare num_languages and num_datasets."),
         ("Metric columns", "bleu = spBLEU-200 when bleu_tokenizer is flores200; chrf = chrF++ when chrf_word_order is 2; comet remains on its original scale (not multiplied by 100)."),
@@ -222,6 +236,8 @@ def column_width(column: str) -> int:
         "result_dir": 86, "reason": 48, "bleu_signature": 68, "comet_model": 31,
         "bleu_tokenizer": 19, "status": 14, "Field": 27, "Description": 112,
         "Model": 32, "spBLEU": 18, "chrF++": 18, "COMET": 18,
+        "baseline": 18, "rule": 21, "statement": 110, "comparison": 49,
+        "winning_languages": 55, "losing_languages": 55, "baselines": 25,
     }
     return widths.get(column, min(27, max(15, len(column) + 3)))
 
@@ -236,7 +252,7 @@ def style_sheet(sheet, columns: list[str], index: int) -> None:
     sheet.print_title_rows = "1:1"
     sheet.row_dimensions[1].height = 30
     sheet.sheet_properties.tabColor = (
-        "24756A" if sheet.title.startswith("Final") or sheet.title in DIRECTION_SHEETS else "305C80"
+        "24756A" if sheet.title.startswith(("Final", "Win")) or sheet.title in DIRECTION_SHEETS else "305C80"
     )
     for number, column in enumerate(columns, 1):
         sheet.column_dimensions[get_column_letter(number)].width = column_width(column)
@@ -252,6 +268,10 @@ def style_sheet(sheet, columns: list[str], index: int) -> None:
             cell.alignment = Alignment(vertical="center", wrap_text=sheet.title == "Overview")
             if column == "comet":
                 cell.number_format = "0.000000"
+            elif column in ("win_rate", "win_rate_vs_all"):
+                cell.number_format = "0.0%"
+            elif column.endswith(("_fineopus", "_baseline", "_delta")) or column in ("mean_delta", "median_delta"):
+                cell.number_format = "0.000000"
             elif column in ("bleu", "chrf", "seconds", "comet_seconds", "mean_metric_rank", "spBLEU", "chrF++", "COMET"):
                 cell.number_format = "0.000"
             elif column.endswith("_rank") or column.startswith("num_") or column in (
@@ -259,6 +279,16 @@ def style_sheet(sheet, columns: list[str], index: int) -> None:
                 "other_status_rows", "few_shot", "limit", "chrf_word_order",
             ):
                 cell.number_format = "0"
+            if column.endswith("_result") or column in ("wins", "losses", "ties_or_mixed", "wins_vs_all"):
+                color = {"Win": "D9EEDD", "Loss": "F8DEDE", "Tie": "ECEFF1", "Tie/mixed": "ECEFF1"}.get(str(cell.value))
+                if column in ("wins", "wins_vs_all"):
+                    color = "D9EEDD"
+                elif column == "losses":
+                    color = "F8DEDE"
+                elif column == "ties_or_mixed":
+                    color = "ECEFF1"
+                if color:
+                    cell.fill = PatternFill("solid", fgColor=color)
     if sheet.title == "Overview":
         for row in range(2, sheet.max_row + 1):
             sheet.row_dimensions[row].height = 48 if row >= 11 else 30
@@ -276,11 +306,47 @@ def style_sheet(sheet, columns: list[str], index: int) -> None:
                         f"{letter}2:{letter}{sheet.max_row}",
                         ColorScaleRule(start_type="min", start_color="FFFFFF", end_type="max", end_color="9FD8BE"),
                     )
+        if "win_rate" in columns or "win_rate_vs_all" in columns:
+            column = "win_rate" if "win_rate" in columns else "win_rate_vs_all"
+            letter = get_column_letter(columns.index(column) + 1)
+            sheet.conditional_formatting.add(
+                f"{letter}2:{letter}{sheet.max_row}",
+                ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF",
+                               end_type="num", end_value=1, end_color="9FD8BE"),
+            )
+
+
+def add_win_loss_charts(sheet, frame: pd.DataFrame) -> None:
+    for chart_index, rule in enumerate(frame["rule"].drop_duplicates()):
+        positions = [i + 2 for i, value in enumerate(frame["rule"]) if value == rule]
+        chart = BarChart()
+        chart.type = "bar"
+        chart.grouping = "stacked"
+        chart.overlap = 100
+        chart.title = f"{rule}: all datasets, both directions"
+        chart.x_axis.title = "Number of shared languages"
+        chart.y_axis.title = "FineOPUS variant vs baseline"
+        chart.add_data(Reference(sheet, min_col=3, max_col=5, min_row=min(positions), max_row=max(positions)))
+        for series, name, color in zip(chart.series, ["Wins", "Ties/mixed", "Losses"], ["288C64", "B8C0C8", "CC6868"]):
+            series.tx = SeriesLabel(v=name)
+            series.graphicalProperties.solidFill = color
+            series.graphicalProperties.line.solidFill = color
+        chart.set_categories(Reference(sheet, min_col=1, min_row=min(positions), max_row=max(positions)))
+        chart.width, chart.height = 30, max(14, len(positions) * 0.75)
+        chart.y_axis.scaling.orientation = "maxMin"
+        sheet.add_chart(chart, f"J{2 + chart_index * 55}")
 
 
 def export_workbook(source: Path, output: Path) -> dict[str, int]:
     records, raw = load_results(source)
-    sheets = {"Overview": overview(source, raw), **summary_tables(raw)}
+    summaries = summary_tables(raw)
+    wins = win_loss_tables(summaries["FinalByDirection"])
+    chart_rows = wins["WinLossOverall"].loc[lambda f: f["rule"].isin(["spBLEU", "Majority (2/3)"])].copy()
+    chart_rows["comparison"] = chart_rows["variant"] + " vs " + chart_rows["baseline"]
+    chart_rows = chart_rows.sort_values(["rule", "wins", "comparison"], ascending=[True, False, True], kind="stable")
+    charts = chart_rows[["comparison", "rule", "wins", "ties_or_mixed", "losses", "num_languages"]].reset_index(drop=True)
+    sheets = {"Overview": overview(source, raw), "WinHighlights": wins.pop("WinHighlights"),
+              "WinLossCharts": charts, **wins, **summaries}
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = tempfile.NamedTemporaryFile(prefix=output.stem + "_", suffix=".tmp.xlsx", dir=output.parent, delete=False)
     temporary_path = Path(temporary.name)
@@ -288,13 +354,15 @@ def export_workbook(source: Path, output: Path) -> dict[str, int]:
     try:
         with pd.ExcelWriter(temporary_path, engine="openpyxl") as writer:
             writer.book.properties.title = source.stem
-            writer.book.properties.subject = "MT evaluation: full results, checkpoints and language-macro rankings"
+            writer.book.properties.subject = "MT evaluation: paired language wins/losses, full results and language-macro rankings"
             writer.book.properties.creator = "FineOPUS"
             for index, (name, frame) in enumerate(sheets.items(), 1):
                 if len(frame) > 1_048_575 or len(frame.columns) > 16_384:
                     raise ValueError(f"Sheet exceeds Excel dimensions: {name}")
                 frame.to_excel(writer, sheet_name=name, index=False)
                 style_sheet(writer.sheets[name], list(frame.columns), index)
+                if name == "WinLossCharts":
+                    add_win_loss_charts(writer.sheets[name], frame)
         temporary_path.replace(output)
     finally:
         temporary_path.unlink(missing_ok=True)

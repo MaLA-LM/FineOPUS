@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot learning curves for the four 0.4B multilingual MT models."""
+"""Plot available learning-curve checkpoints for 0.4B multilingual MT models."""
 
 from __future__ import annotations
 
@@ -29,15 +29,19 @@ from plot_mt_common import (
 
 MODEL_VARIANTS = {
     "0.4B_Pretrain_multilingual_FineOPUS": "FineOPUS",
+    "0.4B_Pretrain_multilingual_FineOPUS-High": "FineOPUS WS4",
+    "0.4B_Pretrain_multilingual_FineOPUS-xHigh": "FineOPUS WS16",
+    "0.4B_Pretrain_multilingual_FineOPUS-Stage6": "FineOPUS Stage 6",
     "0.4B_Pretrain_multilingual_MaLA_Bi": "MaLA Bi",
-    "0.4B_Pretrain_multilingual_MaLA_Bi_NLLB": "MaLA Bi + NLLB",
     "0.4B_Pretrain_multilingual_NLLB": "NLLB",
 }
-VARIANT_ORDER = ["FineOPUS", "MaLA Bi", "MaLA Bi + NLLB", "NLLB"]
+VARIANT_ORDER = ["FineOPUS", "FineOPUS WS4", "FineOPUS WS16", "FineOPUS Stage 6", "MaLA Bi", "NLLB"]
 VARIANT_STYLE = {
     "FineOPUS": ("#0072B2", "o", "-"),
+    "FineOPUS WS4": ("#AA4499", "D", "-"),
+    "FineOPUS WS16": ("#882255", "*", "-"),
+    "FineOPUS Stage 6": ("#332288", "h", "-"),
     "MaLA Bi": ("#D55E00", "s", "--"),
-    "MaLA Bi + NLLB": ("#CC79A7", "P", "--"),
     "NLLB": ("#009E73", "^", ":"),
 }
 
@@ -151,11 +155,10 @@ def validate_data(language_macro: pd.DataFrame, global_macro: pd.DataFrame) -> N
         variants = set(group["variant"].astype(str))
         if variants != set(VARIANT_ORDER):
             problems.append(f"{language}: variants={sorted(variants)}")
-        counts = group.groupby("variant", observed=True)["checkpoint"].nunique()
-        if counts.nunique() != 1:
-            problems.append(f"{language}: unequal checkpoints {counts.to_dict()}")
-    if global_macro["num_languages"].nunique() != 1:
-        problems.append("global curves do not contain a stable language count")
+    # Models may have different checkpoint schedules, including final-only evaluations.
+    language_count = language_macro["language"].nunique()
+    if not global_macro["num_languages"].eq(language_count).all():
+        problems.append("some model/checkpoint curves do not contain all languages")
     if problems:
         raise RuntimeError("Incomplete plotting data:\n  " + "\n  ".join(problems))
 
@@ -191,7 +194,7 @@ def style_axes(axes: object, ylabel: str) -> None:
 def add_legend(fig: plt.Figure, axis: plt.Axes, y: float) -> None:
     handles, labels = axis.get_legend_handles_labels()
     fig.legend(
-        handles, labels, loc="lower center", ncol=4, frameon=False,
+        handles, labels, loc="lower center", ncol=len(VARIANT_ORDER), frameon=False,
         bbox_to_anchor=(0.5, y),
     )
 
@@ -226,7 +229,8 @@ def plot_global_and_languages(
     save_metric_panels(
         global_macro,
         f"0.4B multilingual models — macro average over {language_count} languages",
-        "Each language has equal weight after averaging its available datasets and directions.",
+        "Each language has equal weight after averaging its available datasets and directions. "
+        "Single-checkpoint models are shown as isolated markers.",
         output_dir / "global_learning_curves",
         formats,
         dpi,

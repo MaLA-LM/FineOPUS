@@ -16,6 +16,7 @@ MANIFEST="${1:?Task manifest is required}"
 # Explicit source directory survives Slurm's private script copy.
 SCRIPT_DIR="${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
 TASK_ID="${3:-${SLURM_ARRAY_TASK_ID:-}}"
+echo "FT worker: host=$(hostname); job=${SLURM_JOB_ID:-local}; checking the container runtime"
 module purge
 module use /appl/local/csc/modulefiles/
 module load pytorch/2.7
