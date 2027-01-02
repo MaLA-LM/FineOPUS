@@ -1,4 +1,5 @@
-# FineOPUS: Multilingual Parallel Corpora Preparation & Evaluation Pipeline
+![Logo](/assets/FineOPUS_logo_with_text_with_background.png)
+# FineOPUS
 
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Collections-yellow)](https://huggingface.co/collections/MaLA-LM/fineopus)
 [![Discord](https://img.shields.io/discord/1089907604473856000?color=738adb&label=Discord&logo=discord)](https://discord.com/invite/F5mEb7U6we)
